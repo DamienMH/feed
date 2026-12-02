@@ -366,7 +366,23 @@ export function construireFile(paquet, etat, options = {}) {
     const ecartModule = paquet.reglages?.ecart_module ?? 4;
     const tropProche = (c) => file.slice(-ecartModule).some((x) => x.module === c.module);
 
-    let choisie = restantes.find((c) => {
+    // Un module deja servi passe apres un module absent de la file, a chaque
+    // etape de la cascade.
+    //
+    // L ecart minimal de quatre cartes ne suffisait pas. Il interdit deux
+    // cartes voisines du meme theme, et il laisse quatre modules remplir une
+    // file de douze en prenant les positions 1, 5 et 9 chacun. Le premier jour
+    // ne le montrait pas, parce que la dette est maximale partout et que tous
+    // les modules se valent au classement. Des le deuxieme, la dette est
+    // retombee, le classement est gouverne par la continuite et l appetence,
+    // qui sont des proprietes du module et non de la carte, et les memes trois
+    // ou quatre sujets raflaient la file entiere. Avec vingt-neuf parcours
+    // disponibles, c est le defaut le plus visible a l usage.
+    const servis = new Set(file.map((c) => c.module));
+    const chercher = (pred) => restantes.find((c) => !servis.has(c.module) && pred(c))
+                            || restantes.find(pred);
+
+    let choisie = chercher((c) => {
       if (!placeLibre(c) || tropProche(c)) return false;
       if ((besoinPlaisir || sansRespiration) && !c.plaisir) return false;
       if ((quotaExigeant || troisExigeantes) && c.exigence === 3) return false;
@@ -376,19 +392,19 @@ export function construireFile(paquet, etat, options = {}) {
     // On relache le lissage avant les quotas, jamais l inverse. L ecart entre
     // modules se relache en dernier, juste avant le plafond de feed : c est lui
     // qui porte la variete, et la variete est ce qu on vient chercher.
-    if (!choisie) choisie = restantes.find((c) => placeLibre(c) && !tropProche(c)
+    if (!choisie) choisie = chercher((c) => placeLibre(c) && !tropProche(c)
       && !(quotaExigeant && c.exigence === 3));
-    if (!choisie) choisie = restantes.find((c) => placeLibre(c) && !tropProche(c));
-    if (!choisie) choisie = restantes.find((c) => placeLibre(c)
+    if (!choisie) choisie = chercher((c) => placeLibre(c) && !tropProche(c));
+    if (!choisie) choisie = chercher((c) => placeLibre(c)
       && !(file.length && c.module === file[file.length - 1].module && c.type !== "chapitre"));
-    if (!choisie) choisie = restantes.find(placeLibre);
+    if (!choisie) choisie = chercher(placeLibre);
 
     // Dernier recours : le plafond de feed cede plutot que la journee. Il
     // gouverne la composition tant qu il reste des chapitres a lire, mais s il
     // n en reste plus, s y tenir ne laisserait que deux ou trois cartes a
     // l ouverture, et une application vide n apprend rien a personne. Le
     // plafond regle le dosage, il n est pas un interrupteur.
-    if (!choisie) choisie = restantes[0];
+    if (!choisie) choisie = chercher(() => true);
     if (!choisie) break;
 
     file.push(choisie);
