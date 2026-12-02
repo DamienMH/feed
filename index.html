@@ -292,6 +292,10 @@
     object-fit: cover; transform: scale(1.15);
   }
   .ouverture.joue img { animation: respire 3.6s cubic-bezier(.18,0,.24,1) both; }
+  /* Une oeuvre se montre entiere. Le recadrage en "cover" remplit l ecran au
+     prix d un bord coupe, ce qui va pour une photo de fond et jamais pour un
+     tableau : on y perd justement la composition dont le chapitre parle. */
+  .ouverture.entier img { object-fit: contain; }
   @keyframes respire {
     from { transform: scale(1.15) translateY(1.5%); }
     to   { transform: scale(1) translateY(0); }
@@ -1632,7 +1636,9 @@ function jouerOuverture(index) {
       <h2 class="ouv-titre">${echappe(v.chapitre_titre || v.titre)}</h2>
     </div>
     ${v.image_credit ? `<div class="ouv-credit">${echappe(v.image_credit)}</div>` : ""}`;
-  o.classList.add("joue");
+  // Seules les oeuvres arrivent jusqu ici, le garde-fou plus haut ecarte tout
+  // le reste : l image est donc toujours a montrer entiere.
+  o.classList.add("entier", "joue");
   o._t = setTimeout(fermerOuverture, DUREE_OUVERTURE);
 }
 
