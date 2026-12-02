@@ -388,6 +388,28 @@
     margin-top: 20px; font-family: "Karla", sans-serif; font-size: 12.5px;
     color: var(--ink-doux); text-align: center; line-height: 1.45;
   }
+
+  /* Le volet qui revient sur l oeuvre, juste apres le titre du chapitre.
+     L animation d ouverture la montre trois secondes en plein ecran et s en
+     va : c est beau et ca ne dit rien. Ici on la repose, en entier, avec ce
+     qu il faut en savoir pour comprendre pourquoi elle est la. */
+  .carte.avec-oeuvre { display: flex; flex-direction: column; }
+  .oeuvre-volet {
+    margin: 0; flex: 1; min-height: 0;
+    display: flex; flex-direction: column; justify-content: center; gap: 16px;
+  }
+  .oeuvre-volet img {
+    display: block; width: 100%; min-height: 0; flex: 0 1 auto;
+    max-height: 56%; object-fit: contain; border-radius: 2px;
+  }
+  .oeuvre-volet figcaption {
+    font-size: 14.5px; line-height: 1.52; color: var(--ink);
+  }
+  .oeuvre-credit {
+    display: block; margin-top: 10px; font-family: "JetBrains Mono", monospace;
+    font-size: 9.5px; letter-spacing: .09em; text-transform: uppercase;
+    color: var(--ink-faible);
+  }
   button.pilule:active { transform: scale(.98); }
 
   .fin-chapitre { align-items: center; text-align: center; }
@@ -1249,6 +1271,15 @@ function volets(carte) {
   // colonne, ou la vignette est trop petite pour l enseigner.
   suite.unshift({ ...carte, _titre: true, _paragraphes: [] });
 
+  // Puis, sur les parcours ou l image est le sujet, un volet qui repose
+  // l oeuvre et dit ce qu on vient de voir. Il se place en deuxieme position,
+  // donc immediatement apres l ouverture plein ecran et le titre, pendant que
+  // l image est encore en tete. Sans note ecrite dans le plan, pas de volet :
+  // remontrer l image sans rien en dire est exactement ce qu on corrige.
+  if (carte.image && carte.image_note && AVEC_IMAGE.has(carte.module)) {
+    suite.splice(1, 0, { ...carte, _oeuvre: true, _paragraphes: [] });
+  }
+
   return suite.map((v, i) => ({ ...v, _volet: i + 1, _volets: suite.length }));
 }
 
@@ -1400,6 +1431,16 @@ function elementCarte(v, precedente, suivante) {
     if (v._volets > 1) {
       html += `<div class="volets">${Array.from({ length: v._volets }, (_, i) =>
         `<i class="volet-pt${i < v._volet ? " on" : ""}"></i>`).join("")}</div>`;
+    }
+    if (v._oeuvre) {
+      html += `<figure class="oeuvre-volet">
+        <img alt="" loading="lazy" src="${v.image}">
+        <figcaption>${echappe(v.image_note)}${v.image_credit
+          ? `<span class="oeuvre-credit">${echappe(v.image_credit)}</span>` : ""}</figcaption>
+      </figure>`;
+      section.innerHTML = html;
+      section.classList.add("avec-oeuvre");
+      return section;
     }
     if (v._schema) {
       html += `<figure class="schema">${sansStyle(v.schema)}${v.schema_legende
