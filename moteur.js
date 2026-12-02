@@ -2,8 +2,13 @@
  *
  * Les regles sont identiques a celles eprouvees en Python : dette par module,
  * scoring multi-criteres, contrainte de composition effort/plaisir avec lissage
- * local, et repetition espacee des rappels. La difference est qu ici tout
- * s execute dans le telephone, donc le flux reagit immediatement au geste.
+ * local. La difference est qu ici tout s execute dans le telephone, donc le
+ * flux reagit immediatement au geste.
+ *
+ * Les cartes de rappel et la repetition espacee ont ete retirees le
+ * 2 decembre 2026 : se faire interroger cassait l usage que Damien voulait de
+ * l application. Les tables restent en base, vides de tout usage, et rien
+ * dans le paquet ne porte plus de rappel.
  */
 
 export const POIDS = {
@@ -69,8 +74,6 @@ export function etatVide() {
   return {
     version: 1,
     evenements: [],      // { carte, action, date, mode }
-    rappels: {},         // id -> { prochaine, intervalle, facilite, repetitions }
-    reponses: [],        // { rappel, date, reussi }
     sessions: {},        // AAAA-MM-JJ -> { objectif, vues, atteint, bonusSec }
     activation: {},      // module -> date d activation
     reports: {},         // module -> date du dernier "plus tard"
@@ -231,19 +234,6 @@ export function candidates(paquet, etat) {
     }
     return true;
   });
-}
-
-export function rappelsDus(etat, paquet, limite = 5) {
-  const aujourdhui = Date.now();
-  const index = new Map();
-  for (const carte of paquet.cartes) {
-    for (const r of carte.rappels || []) index.set(r.id, { ...r, carte });
-  }
-  return Object.entries(etat.rappels)
-    .filter(([id, e]) => e.prochaine <= aujourdhui && index.has(Number(id) || id))
-    .sort((a, b) => a[1].prochaine - b[1].prochaine)
-    .slice(0, limite)
-    .map(([id]) => index.get(Number(id) || id));
 }
 
 function score(carte, ctx) {
@@ -421,7 +411,7 @@ export function construireFile(paquet, etat, options = {}) {
 }
 
 /* --------------------------------------------------------------------------
- * Journal et rappels
+ * Journal
  * ----------------------------------------------------------------------- */
 
 export function journaliser(etat, carte, action, mode = "objectif") {
@@ -433,79 +423,12 @@ export function journaliser(etat, carte, action, mode = "objectif") {
     mode,
     date: Date.now(),
   });
-
-  if (action === "terminee") {
-    for (const r of carte.rappels || []) {
-      if (!etat.rappels[r.id]) {
-        etat.rappels[r.id] = {
-          prochaine: Date.now() + JOUR,
-          intervalle: 1,
-          facilite: 2.5,
-          repetitions: 0,
-        };
-      }
-    }
-  }
-  return etat;
-}
-
-/* Replanifie un rappel selon ce que la personne dit de sa propre memoire.
- *
- * Trois reponses et non deux, parce que "je savais a peu pres" est de loin
- * l etat le plus courant et que le forcer dans l une des deux cases fausse tout
- * l espacement : classe en echec, la carte revient demain alors qu elle etait
- * presque acquise ; classee en reussite, elle part a une semaine alors qu elle
- * n a tenu que grace a un indice.
- *
- * note : 0 = pas du tout, 1 = a peu pres, 2 = facile. Le booleen d avant reste
- * accepte, parce que d anciennes reponses sont deja enregistrees. */
-export function planifierRappel(etat, rappelId, note) {
-  if (typeof note === "boolean") note = note ? 2 : 0;
-  const niveau = Math.max(0, Math.min(2, Number(note) || 0));
-
-  const e = etat.rappels[rappelId] || { intervalle: 1, facilite: 2.5, repetitions: 0 };
-  let { intervalle, facilite, repetitions } = e;
-
-  if (niveau === 0) {
-    // On repart de zero : la carte revient le lendemain, et la facilite baisse
-    // franchement pour que les prochains intervalles restent courts.
-    repetitions = 0;
-    intervalle = 1;
-    facilite = Math.max(1.3, facilite - 0.3);
-  } else if (niveau === 1) {
-    // Retrouve avec effort : on avance, mais lentement, et sans recompenser.
-    repetitions += 1;
-    intervalle = repetitions === 1 ? 1 : repetitions === 2 ? 2 : intervalle * 1.5;
-    facilite = Math.max(1.3, facilite - 0.15);
-  } else {
-    repetitions += 1;
-    intervalle = repetitions === 1 ? 2 : repetitions === 2 ? 5 : intervalle * facilite;
-    facilite = Math.min(2.8, facilite + 0.1);
-  }
-
-  intervalle = Math.min(intervalle, 180);      // au-dela, c est acquis
-  etat.rappels[rappelId] = {
-    prochaine: Date.now() + Math.max(1, Math.round(intervalle)) * JOUR,
-    intervalle,
-    facilite,
-    repetitions,
-  };
-  // reussi reste ecrit pour que le taux de retention garde son sens : on compte
-  // comme retenu ce qui a ete retrouve, meme avec effort.
-  etat.reponses.push({ rappel: rappelId, date: Date.now(), note: niveau, reussi: niveau > 0 });
   return etat;
 }
 
 /* --------------------------------------------------------------------------
  * Progression
  * ----------------------------------------------------------------------- */
-
-export function retention(etat, jours = 7) {
-  const limite = Date.now() - jours * JOUR;
-  const recentes = etat.reponses.filter((r) => r.date >= limite);
-  if (!recentes.length) return null;
-  return Math.round((recentes.filter((r) => r.reussi).length / recentes.length) * 100);
-}
 
 export function serie(etat) {
   let compte = 0;
@@ -550,55 +473,35 @@ export function sessionDuJour(etat, objectif) {
  * Niveaux
  * ----------------------------------------------------------------------- */
 
-/* Le niveau d un module, en deux nombres plutot qu un seul.
+/* Le niveau d un module : le nombre de ses chapitres lus.
  *
- * "acquis" compte les chapitres lus, et ne redescend jamais : ce qui a ete lu
- * a ete lu. "consolides" compte ceux dont les rappels ont ete retrouves, et
- * celui-la bouge dans les deux sens. C est le compromis trouve avec Damien
- * pour que rater un rappel coute quelque chose de visible sans jamais rendre
- * avantageux de mentir sur sa reponse : repondre "pas du tout" fait repasser
- * un cran en creux, ça ne l efface pas, et le calendrier de revision reste
- * juste. Un chapitre sans carte de rappel est consolide des qu il est lu, il
- * n y a rien a verifier.
- */
+ * Il comptait auparavant les chapitres dont les cartes de rappel avaient ete
+ * retrouvees, et pouvait donc redescendre. Les rappels ayant ete retires, il
+ * ne reste qu un seul compteur et il ne redescend jamais : ce qui a ete lu a
+ * ete lu. */
 export function niveaux(paquet, etat) {
   const termines = new Set(
     etat.evenements.filter((e) => e.action === "terminee").map((e) => e.carte)
   );
-
-  // La derniere reponse donnee a chaque rappel, la seule qui compte.
-  const derniere = new Map();
-  for (const r of etat.reponses || []) {
-    const vue = derniere.get(r.rappel);
-    if (!vue || r.date >= vue.date) derniere.set(r.rappel, r);
-  }
 
   const resultat = {};
   for (const module of paquet.modules) {
     const chapitres = paquet.cartes.filter(
       (c) => c.module === module.id && c.type === "chapitre"
     );
-    let acquis = 0, consolides = 0;
-    for (const carte of chapitres) {
-      if (!termines.has(carte.id)) continue;
-      acquis += 1;
-      const rappels = carte.rappels || [];
-      const solide = rappels.every((r) => {
-        const rep = derniere.get(r.id);
-        return rep && (rep.note ?? (rep.reussi ? 2 : 0)) >= 1;
-      });
-      if (solide) consolides += 1;
-    }
-    resultat[module.id] = { acquis, consolides, total: chapitres.length };
+    resultat[module.id] = {
+      lus: chapitres.filter((c) => termines.has(c.id)).length,
+      total: chapitres.length,
+    };
   }
   return resultat;
 }
 
-/* Le niveau global : la somme des niveaux consolides de tous les modules.
+/* Le niveau global : la somme des niveaux de tous les modules.
  *
  * Les modules de feed n ont pas de chapitres, donc pas de niveau : une carte
- * de feed se regarde et se passe, il n y a rien a consolider. Ils comptent
- * pour zero ici, ce qui est voulu. */
+ * de feed se regarde et se passe. Ils comptent pour zero ici, ce qui est
+ * voulu. */
 export function niveauGlobal(niv) {
-  return Object.values(niv).reduce((somme, n) => somme + n.consolides, 0);
+  return Object.values(niv).reduce((somme, n) => somme + n.lus, 0);
 }

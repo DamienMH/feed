@@ -70,7 +70,6 @@
   .crans { display: flex; flex-direction: column-reverse; gap: 3px; flex: none; }
   .cran { display: block; flex: none; width: 14px; height: 9px; border-radius: 1px; background: rgba(255,255,255,.07);
           box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
-  .cran.acquis { background: transparent; box-shadow: inset 0 0 0 2px var(--accent); opacity: .75; }
   .cran.solide { background: var(--accent); box-shadow: none; }
   .pousse { flex: 1; min-height: 6px; }
   .total {
@@ -836,26 +835,9 @@ function elementCarte(v, precedente, suivante) {
       <div class="coche">&#10003;</div>
       <div class="cl-titre">Chapitre ${v.chapitre} terminé</div>
       <div class="cl-quoi">${echappe(v.chapitre_titre || v.titre)}</div>
-      <div class="cl-sous">${v._volets} volet${v._volets > 1 ? "s" : ""} lu${v._volets > 1 ? "s" : ""}${v.rappels ? " · rappel programmé demain" : ""}</div>
+      <div class="cl-sous">${v._volets} volet${v._volets > 1 ? "s" : ""} lu${v._volets > 1 ? "s" : ""}</div>
       <div class="suivant">${suivante ? (versAutre ? "on change de sujet" : "chapitre suivant") : "fin du flux"} <span class="fleche">&#8595;</span></div>
     </div>`;
-    section.innerHTML = html;
-    return section;
-  }
-
-  if (v._type === "rappel") {
-    const rang = v._rang && v._total > 1 ? ` · ${v._rang} sur ${v._total}` : "";
-    html += `<div class="kicker">${v._frais
-      ? `à retenir${rang}` : "rappel · à revoir"}</div>
-      <div class="bloc">
-        <h2>${echappe(v.q)}</h2>
-        <div class="cache" data-reponse><p>${echappe(v.r)}</p>
-          <div class="meta-bas">issu de : ${echappe(v.carte.titre)}</div></div>
-        <div class="boutons" data-actions>
-          <button class="pilule plein" type="button" data-reveler>${v._frais
-            ? "Voir si c'était ça" : "Voir la réponse"}</button>
-        </div>
-      </div>`;
     section.innerHTML = html;
     return section;
   }
@@ -1208,40 +1190,16 @@ function batirFlux(options = {}) {
   if (!options.conserverFile || !file.length) {
     file = M.construireFile(paquet, etat, { taille: objectif, mode });
   }
-  // Seuls les rappels DUS ouvrent le flux. Les rappels frais, eux, naissent
-  // apres la cloture de leur chapitre dans la boucle plus bas, et une
-  // reconstruction les recree a leur place.
-  //
-  // Sans le filtre sur _frais, ils etaient tous ramasses ici et republies en
-  // tete : au premier recalage, une rotation ou un changement de taille de
-  // texte, l application posait une question sur un chapitre situe plus loin
-  // dans la file, et donc pas encore lu.
-  const dus = options.conserverFile
-    ? cartes.filter((v) => v._type === "rappel" && !v._frais)
-    : (mode === "objectif" ? M.rappelsDus(etat, paquet) : []);
-
   // Le decoupage et le rendu sont refaits tels quels si une mesure montre
   // qu un volet deborde : c est le seul moyen fiable de savoir ce qui tient.
   const rendre = () => {
     cartes = [];
-    for (const r of dus) {
-      cartes.push({ ...r, module: r.carte.module, _type: "rappel", type: "rappel" });
-    }
     for (const carte of file) {
       const suite = volets(carte);
       suite[0]._ouvre = true;          // seul le premier volet ouvre
       cartes.push(...suite);
       if (carte.type === "chapitre") {
         cartes.push({ ...carte, _type: "cloture", _volets: suite.length });
-        // Se tester juste apres avoir lu vaut mieux que relire : c est l effet
-        // de test, et c est le sujet du chapitre 4 du parcours "apprendre". La
-        // question arrive donc immediatement apres l ecran de fin de chapitre,
-        // puis la meme carte revient plus tard, espacee selon la reponse.
-        (carte.rappels || []).forEach((r, i, liste) => {
-          cartes.push({ ...r, module: carte.module, carte,
-                        _type: "rappel", type: "rappel", _frais: true,
-                        _rang: i + 1, _total: liste.length });
-        });
       }
     }
     flux.innerHTML = "";
@@ -1272,12 +1230,9 @@ function batirFlux(options = {}) {
 
 /* La jauge du theme en cours, un cran par chapitre du parcours.
  *
- * Trois etats, et c est tout l interet du dispositif. Vide, le chapitre n a
- * pas ete lu. En creux, il a ete lu mais son rappel n a pas encore ete
- * retrouve. Plein, il est consolide. Le chiffre au-dessus compte les crans
- * pleins, donc il redescend quand un rappel est rate, mais les crans en creux
- * restent : ce qui a ete lu n est jamais efface, et repondre honnetement "pas
- * du tout" ne coute rien de plus qu un cran qui se vide. */
+ * Deux etats depuis le retrait des rappels : vide, le chapitre n a pas ete lu,
+ * plein, il l a ete. Le chiffre au-dessus compte les crans pleins et ne
+ * redescend jamais. */
 function peindreJauge(module) {
   const jauge = $("crans");
   const n = niveauxCourants[module];
@@ -1287,16 +1242,15 @@ function peindreJauge(module) {
     $("niv").textContent = "";
     return;
   }
-  $("niv").textContent = n.consolides;
-  const clef = `${module}|${n.acquis}|${n.consolides}|${n.total}`;
+  $("niv").textContent = n.lus;
+  const clef = `${module}|${n.lus}|${n.total}`;
   if (jauge.dataset.clef === clef) return;
   jauge.dataset.clef = clef;
 
   jauge.innerHTML = "";
   for (let i = 1; i <= n.total; i++) {
     const cran = document.createElement("i");
-    cran.className = "cran" + (i <= n.consolides ? " solide"
-                             : i <= n.acquis ? " acquis" : "");
+    cran.className = "cran" + (i <= n.lus ? " solide" : "");
     jauge.appendChild(cran);
   }
 }
@@ -1396,11 +1350,6 @@ function noter(v, action) {
 function quitter(index) {
   const v = cartes[index];
   if (!v || !v.id) return;
-  // Une carte de rappel porte l identifiant du rappel, pas celui d une carte de
-  // contenu. Le passer a noter() ferait chercher une carte du paquet portant ce
-  // meme numero, et il en existe : on marquerait alors comme vue une carte qu on
-  // n a jamais ouverte, qui ne reviendrait plus jamais.
-  if (v._type === "rappel") return;
   // Un volet isole ne dit rien du chapitre : c est la carte de fin qui tranche.
   if (v.type === "chapitre" && v._type !== "cloture") return;
   noter(v, "vue");
@@ -1450,7 +1399,7 @@ function peindreFlanc(index) {
   peindreJauge(v.module);
   $("total").innerHTML = `<b>${M.niveauGlobal(niveauxCourants)}</b>total`;
 
-  const sansActions = v._type === "cloture" || v._type === "rappel";
+  const sansActions = v._type === "cloture";
   $("bas").style.display = sansActions ? "none" : "flex";
   $("b-aime").classList.remove("actif");
 
@@ -1577,8 +1526,7 @@ function marquer(action) {
 
 $("b-lu").addEventListener("click", () => {
   marquer("terminee");
-  const v = cartes[indexCourant()];
-  annoncer(v?.rappels ? "lue · rappel programmé demain" : "lue");
+  annoncer("lue");
   avancer();
 });
 $("b-aime").addEventListener("click", () => {
@@ -1592,17 +1540,6 @@ $("b-aime").addEventListener("click", () => {
   annoncer("aimée · plus de ce sujet");
   setTimeout(avancer, 260);
 });
-
-/* La fin de l unite en cours, rappels frais compris.
-   finUnite s arrete a l ecran de cloture, et les cartes de rappel qui le
-   suivent appartiennent encore au chapitre : les laisser derriere ferait
-   interroger sur un texte qu on vient justement de repousser. */
-function finUniteComplete(depart) {
-  let i = finUnite(depart);
-  while (i + 1 < cartes.length && cartes[i + 1]._type === "rappel"
-         && cartes[i + 1]._frais && cartes[i + 1].carte?.id === cartes[depart].id) i++;
-  return i;
-}
 
 /* "Plus tard" : passer la carte, et changer de sujet.
  *
@@ -1623,7 +1560,7 @@ function finUniteComplete(depart) {
 function reporter() {
   const i = indexCourant();
   const v = cartes[i];
-  if (!v || !v.id || v._type === "rappel") return;
+  if (!v || !v.id) return;
 
   const carte = paquet.cartes.find((c) => c.id === v.id);
   if (carte && !dejaNote(v.id)) {
@@ -1633,7 +1570,7 @@ function reporter() {
     sauver();
   }
 
-  const fin = finUniteComplete(i);
+  const fin = finUnite(i);
   let cible = -1;
   for (let j = fin + 1; j < cartes.length; j++) {
     if (cartes[j]._ouvre && cartes[j].module !== v.module) { cible = j; break; }
@@ -1670,7 +1607,7 @@ function reporter() {
     return;
   }
 
-  const finCible = finUniteComplete(cible);
+  const finCible = finUnite(cible);
   const enfants = [...flux.children];
   const ancre = enfants[i];
   for (const noeud of enfants.slice(i + 1, fin + 1)) noeud.remove();
@@ -1689,7 +1626,7 @@ function reporter() {
   const vus = new Set();
   const ordre = [];
   for (const c of cartes) {
-    if (c._type === "cloture" || c._type === "rappel" || vus.has(c.id)) continue;
+    if (c._type === "cloture" || vus.has(c.id)) continue;
     vus.add(c.id);
     const source = file.find((f) => f.id === c.id);
     if (source) ordre.push(source);
@@ -1737,32 +1674,6 @@ flux.addEventListener("click", (e) => {
   if (e.target.matches("[data-plein]")) {
     basculerPlein(section, true);
     return;
-  }
-  if (e.target.matches("[data-reveler]")) {
-    section.querySelector("[data-reponse]").classList.remove("cache");
-    // Trois niveaux : "a peu pres" est l etat le plus courant, et le ranger de
-    // force dans l une des deux autres cases faussait tout l espacement.
-    section.querySelector("[data-actions]").innerHTML =
-      `<button class="pilule note" type="button" data-su="0">Pas du tout</button>
-       <button class="pilule note" type="button" data-su="1">À peu près</button>
-       <button class="pilule note plein" type="button" data-su="2">Facile</button>`;
-    return;
-  }
-  if (e.target.matches("[data-su]")) {
-    const note = Number(e.target.dataset.su);
-    // La carte cliquee, pas celle que la position du flux laisse deviner.
-    const rang = [...flux.children].indexOf(section);
-    const v = cartes[rang >= 0 ? rang : indexCourant()];
-    M.planifierRappel(etat, v.id ?? v.rappelId ?? v.q, note);
-    // sauver() et non M.sauverEtat() : c est lui qui recalcule les niveaux, et
-    // une reponse de rappel est precisement ce qui fait bouger un cran de la
-    // jauge, dans un sens ou dans l autre.
-    sauver();
-    peindreFlanc(indexCourant());
-    const quand = etat.rappels[v.id ?? v.rappelId ?? v.q];
-    const jours = Math.max(1, Math.round((quand.prochaine - Date.now()) / 86400000));
-    annoncer(jours === 1 ? "revu demain" : `revu dans ${jours} jours`);
-    setTimeout(avancer, 320);
   }
 });
 
@@ -1899,15 +1810,17 @@ function rendreProgression() {
         { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
     : "aucun";
 
-  const ret = M.retention(etat);
   const serie = M.serie(etat);
+  const niv = M.niveaux(paquet, etat);
+  const total = Object.values(niv).reduce((s, n) => s + n.total, 0);
   const modules = M.progression(paquet, etat);
   const actifs = modules.filter((m) => m.statut === "actif");
   const moyenne = actifs.length ? Math.round(actifs.reduce((s, m) => s + m.pct, 0) / actifs.length) : 0;
 
   $("progression-corps").innerHTML = `
     <div class="anneaux">
-      ${anneau(ret === null ? "—" : ret + "%", "rappels<br>réussis 7j", "#e0a458", ret ?? 0)}
+      ${anneau(M.niveauGlobal(niv), "niveau<br>total", "#e0a458",
+                total ? Math.round(M.niveauGlobal(niv) / total * 100) : 0)}
       ${anneau(serie, "jours<br>d'affilée", "#8fb996", Math.min(100, serie * 14))}
       ${anneau(moyenne + "%", "parcours<br>actifs", "#7fa6c4", moyenne)}
     </div>
@@ -1999,13 +1912,12 @@ function rendreReglages() {
 
 function ouvrirFin() {
   const session = M.sessionDuJour(etat, etat.objectif || 12);
-  const ret = M.retention(etat);
   annoncer(`objectif atteint · ${session.vues} cartes`);
   rendreProgression();
   $("progression-corps").insertAdjacentHTML("afterbegin",
     `<div class="bloc" style="margin-bottom:22px">
       <div class="cl-titre" style="opacity:1">C'est fait pour aujourd'hui.</div>
-      <div class="cl-sous" style="opacity:1">${session.vues} cartes${ret !== null ? ` · ${ret} % de rappels réussis` : ""}</div>
+      <div class="cl-sous" style="opacity:1">${session.vues} cartes</div>
       <div class="boutons"><button class="pilule plein" type="button" id="b-bonus">Continuer en bonus</button></div>
     </div>`);
   $("p-progression").classList.add("ouvert");

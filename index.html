@@ -70,7 +70,6 @@
   .crans { display: flex; flex-direction: column-reverse; gap: 3px; flex: none; }
   .cran { display: block; flex: none; width: 14px; height: 9px; border-radius: 1px; background: rgba(255,255,255,.07);
           box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
-  .cran.acquis { background: transparent; box-shadow: inset 0 0 0 2px var(--accent); opacity: .75; }
   .cran.solide { background: var(--accent); box-shadow: none; }
   .pousse { flex: 1; min-height: 6px; }
   .total {
@@ -543,8 +542,13 @@ const M = (() => {
  *
  * Les regles sont identiques a celles eprouvees en Python : dette par module,
  * scoring multi-criteres, contrainte de composition effort/plaisir avec lissage
- * local, et repetition espacee des rappels. La difference est qu ici tout
- * s execute dans le telephone, donc le flux reagit immediatement au geste.
+ * local. La difference est qu ici tout s execute dans le telephone, donc le
+ * flux reagit immediatement au geste.
+ *
+ * Les cartes de rappel et la repetition espacee ont ete retirees le
+ * 2 decembre 2026 : se faire interroger cassait l usage que Damien voulait de
+ * l application. Les tables restent en base, vides de tout usage, et rien
+ * dans le paquet ne porte plus de rappel.
  */
 
 const POIDS = {
@@ -610,8 +614,6 @@ function etatVide() {
   return {
     version: 1,
     evenements: [],      // { carte, action, date, mode }
-    rappels: {},         // id -> { prochaine, intervalle, facilite, repetitions }
-    reponses: [],        // { rappel, date, reussi }
     sessions: {},        // AAAA-MM-JJ -> { objectif, vues, atteint, bonusSec }
     activation: {},      // module -> date d activation
     reports: {},         // module -> date du dernier "plus tard"
@@ -772,19 +774,6 @@ function candidates(paquet, etat) {
     }
     return true;
   });
-}
-
-function rappelsDus(etat, paquet, limite = 5) {
-  const aujourdhui = Date.now();
-  const index = new Map();
-  for (const carte of paquet.cartes) {
-    for (const r of carte.rappels || []) index.set(r.id, { ...r, carte });
-  }
-  return Object.entries(etat.rappels)
-    .filter(([id, e]) => e.prochaine <= aujourdhui && index.has(Number(id) || id))
-    .sort((a, b) => a[1].prochaine - b[1].prochaine)
-    .slice(0, limite)
-    .map(([id]) => index.get(Number(id) || id));
 }
 
 function score(carte, ctx) {
@@ -962,7 +951,7 @@ function construireFile(paquet, etat, options = {}) {
 }
 
 /* --------------------------------------------------------------------------
- * Journal et rappels
+ * Journal
  * ----------------------------------------------------------------------- */
 
 function journaliser(etat, carte, action, mode = "objectif") {
@@ -974,79 +963,12 @@ function journaliser(etat, carte, action, mode = "objectif") {
     mode,
     date: Date.now(),
   });
-
-  if (action === "terminee") {
-    for (const r of carte.rappels || []) {
-      if (!etat.rappels[r.id]) {
-        etat.rappels[r.id] = {
-          prochaine: Date.now() + JOUR,
-          intervalle: 1,
-          facilite: 2.5,
-          repetitions: 0,
-        };
-      }
-    }
-  }
-  return etat;
-}
-
-/* Replanifie un rappel selon ce que la personne dit de sa propre memoire.
- *
- * Trois reponses et non deux, parce que "je savais a peu pres" est de loin
- * l etat le plus courant et que le forcer dans l une des deux cases fausse tout
- * l espacement : classe en echec, la carte revient demain alors qu elle etait
- * presque acquise ; classee en reussite, elle part a une semaine alors qu elle
- * n a tenu que grace a un indice.
- *
- * note : 0 = pas du tout, 1 = a peu pres, 2 = facile. Le booleen d avant reste
- * accepte, parce que d anciennes reponses sont deja enregistrees. */
-function planifierRappel(etat, rappelId, note) {
-  if (typeof note === "boolean") note = note ? 2 : 0;
-  const niveau = Math.max(0, Math.min(2, Number(note) || 0));
-
-  const e = etat.rappels[rappelId] || { intervalle: 1, facilite: 2.5, repetitions: 0 };
-  let { intervalle, facilite, repetitions } = e;
-
-  if (niveau === 0) {
-    // On repart de zero : la carte revient le lendemain, et la facilite baisse
-    // franchement pour que les prochains intervalles restent courts.
-    repetitions = 0;
-    intervalle = 1;
-    facilite = Math.max(1.3, facilite - 0.3);
-  } else if (niveau === 1) {
-    // Retrouve avec effort : on avance, mais lentement, et sans recompenser.
-    repetitions += 1;
-    intervalle = repetitions === 1 ? 1 : repetitions === 2 ? 2 : intervalle * 1.5;
-    facilite = Math.max(1.3, facilite - 0.15);
-  } else {
-    repetitions += 1;
-    intervalle = repetitions === 1 ? 2 : repetitions === 2 ? 5 : intervalle * facilite;
-    facilite = Math.min(2.8, facilite + 0.1);
-  }
-
-  intervalle = Math.min(intervalle, 180);      // au-dela, c est acquis
-  etat.rappels[rappelId] = {
-    prochaine: Date.now() + Math.max(1, Math.round(intervalle)) * JOUR,
-    intervalle,
-    facilite,
-    repetitions,
-  };
-  // reussi reste ecrit pour que le taux de retention garde son sens : on compte
-  // comme retenu ce qui a ete retrouve, meme avec effort.
-  etat.reponses.push({ rappel: rappelId, date: Date.now(), note: niveau, reussi: niveau > 0 });
   return etat;
 }
 
 /* --------------------------------------------------------------------------
  * Progression
  * ----------------------------------------------------------------------- */
-
-function retention(etat, jours = 7) {
-  const limite = Date.now() - jours * JOUR;
-  const recentes = etat.reponses.filter((r) => r.date >= limite);
-  if (!recentes.length) return null;
-  return Math.round((recentes.filter((r) => r.reussi).length / recentes.length) * 100);
-}
 
 function serie(etat) {
   let compte = 0;
@@ -1091,57 +1013,37 @@ function sessionDuJour(etat, objectif) {
  * Niveaux
  * ----------------------------------------------------------------------- */
 
-/* Le niveau d un module, en deux nombres plutot qu un seul.
+/* Le niveau d un module : le nombre de ses chapitres lus.
  *
- * "acquis" compte les chapitres lus, et ne redescend jamais : ce qui a ete lu
- * a ete lu. "consolides" compte ceux dont les rappels ont ete retrouves, et
- * celui-la bouge dans les deux sens. C est le compromis trouve avec Damien
- * pour que rater un rappel coute quelque chose de visible sans jamais rendre
- * avantageux de mentir sur sa reponse : repondre "pas du tout" fait repasser
- * un cran en creux, ça ne l efface pas, et le calendrier de revision reste
- * juste. Un chapitre sans carte de rappel est consolide des qu il est lu, il
- * n y a rien a verifier.
- */
+ * Il comptait auparavant les chapitres dont les cartes de rappel avaient ete
+ * retrouvees, et pouvait donc redescendre. Les rappels ayant ete retires, il
+ * ne reste qu un seul compteur et il ne redescend jamais : ce qui a ete lu a
+ * ete lu. */
 function niveaux(paquet, etat) {
   const termines = new Set(
     etat.evenements.filter((e) => e.action === "terminee").map((e) => e.carte)
   );
-
-  // La derniere reponse donnee a chaque rappel, la seule qui compte.
-  const derniere = new Map();
-  for (const r of etat.reponses || []) {
-    const vue = derniere.get(r.rappel);
-    if (!vue || r.date >= vue.date) derniere.set(r.rappel, r);
-  }
 
   const resultat = {};
   for (const module of paquet.modules) {
     const chapitres = paquet.cartes.filter(
       (c) => c.module === module.id && c.type === "chapitre"
     );
-    let acquis = 0, consolides = 0;
-    for (const carte of chapitres) {
-      if (!termines.has(carte.id)) continue;
-      acquis += 1;
-      const rappels = carte.rappels || [];
-      const solide = rappels.every((r) => {
-        const rep = derniere.get(r.id);
-        return rep && (rep.note ?? (rep.reussi ? 2 : 0)) >= 1;
-      });
-      if (solide) consolides += 1;
-    }
-    resultat[module.id] = { acquis, consolides, total: chapitres.length };
+    resultat[module.id] = {
+      lus: chapitres.filter((c) => termines.has(c.id)).length,
+      total: chapitres.length,
+    };
   }
   return resultat;
 }
 
-/* Le niveau global : la somme des niveaux consolides de tous les modules.
+/* Le niveau global : la somme des niveaux de tous les modules.
  *
  * Les modules de feed n ont pas de chapitres, donc pas de niveau : une carte
- * de feed se regarde et se passe, il n y a rien a consolider. Ils comptent
- * pour zero ici, ce qui est voulu. */
+ * de feed se regarde et se passe. Ils comptent pour zero ici, ce qui est
+ * voulu. */
 function niveauGlobal(niv) {
-  return Object.values(niv).reduce((somme, n) => somme + n.consolides, 0);
+  return Object.values(niv).reduce((somme, n) => somme + n.lus, 0);
 }
 
   return {
@@ -1163,10 +1065,7 @@ function niveauGlobal(niv) {
     momentActuel,
     niveauGlobal,
     niveaux,
-    planifierRappel,
     progression,
-    rappelsDus,
-    retention,
     sauverEtat,
     serie,
     sessionDuJour,
@@ -1469,26 +1368,9 @@ function elementCarte(v, precedente, suivante) {
       <div class="coche">&#10003;</div>
       <div class="cl-titre">Chapitre ${v.chapitre} terminé</div>
       <div class="cl-quoi">${echappe(v.chapitre_titre || v.titre)}</div>
-      <div class="cl-sous">${v._volets} volet${v._volets > 1 ? "s" : ""} lu${v._volets > 1 ? "s" : ""}${v.rappels ? " · rappel programmé demain" : ""}</div>
+      <div class="cl-sous">${v._volets} volet${v._volets > 1 ? "s" : ""} lu${v._volets > 1 ? "s" : ""}</div>
       <div class="suivant">${suivante ? (versAutre ? "on change de sujet" : "chapitre suivant") : "fin du flux"} <span class="fleche">&#8595;</span></div>
     </div>`;
-    section.innerHTML = html;
-    return section;
-  }
-
-  if (v._type === "rappel") {
-    const rang = v._rang && v._total > 1 ? ` · ${v._rang} sur ${v._total}` : "";
-    html += `<div class="kicker">${v._frais
-      ? `à retenir${rang}` : "rappel · à revoir"}</div>
-      <div class="bloc">
-        <h2>${echappe(v.q)}</h2>
-        <div class="cache" data-reponse><p>${echappe(v.r)}</p>
-          <div class="meta-bas">issu de : ${echappe(v.carte.titre)}</div></div>
-        <div class="boutons" data-actions>
-          <button class="pilule plein" type="button" data-reveler>${v._frais
-            ? "Voir si c'était ça" : "Voir la réponse"}</button>
-        </div>
-      </div>`;
     section.innerHTML = html;
     return section;
   }
@@ -1841,40 +1723,16 @@ function batirFlux(options = {}) {
   if (!options.conserverFile || !file.length) {
     file = M.construireFile(paquet, etat, { taille: objectif, mode });
   }
-  // Seuls les rappels DUS ouvrent le flux. Les rappels frais, eux, naissent
-  // apres la cloture de leur chapitre dans la boucle plus bas, et une
-  // reconstruction les recree a leur place.
-  //
-  // Sans le filtre sur _frais, ils etaient tous ramasses ici et republies en
-  // tete : au premier recalage, une rotation ou un changement de taille de
-  // texte, l application posait une question sur un chapitre situe plus loin
-  // dans la file, et donc pas encore lu.
-  const dus = options.conserverFile
-    ? cartes.filter((v) => v._type === "rappel" && !v._frais)
-    : (mode === "objectif" ? M.rappelsDus(etat, paquet) : []);
-
   // Le decoupage et le rendu sont refaits tels quels si une mesure montre
   // qu un volet deborde : c est le seul moyen fiable de savoir ce qui tient.
   const rendre = () => {
     cartes = [];
-    for (const r of dus) {
-      cartes.push({ ...r, module: r.carte.module, _type: "rappel", type: "rappel" });
-    }
     for (const carte of file) {
       const suite = volets(carte);
       suite[0]._ouvre = true;          // seul le premier volet ouvre
       cartes.push(...suite);
       if (carte.type === "chapitre") {
         cartes.push({ ...carte, _type: "cloture", _volets: suite.length });
-        // Se tester juste apres avoir lu vaut mieux que relire : c est l effet
-        // de test, et c est le sujet du chapitre 4 du parcours "apprendre". La
-        // question arrive donc immediatement apres l ecran de fin de chapitre,
-        // puis la meme carte revient plus tard, espacee selon la reponse.
-        (carte.rappels || []).forEach((r, i, liste) => {
-          cartes.push({ ...r, module: carte.module, carte,
-                        _type: "rappel", type: "rappel", _frais: true,
-                        _rang: i + 1, _total: liste.length });
-        });
       }
     }
     flux.innerHTML = "";
@@ -1905,12 +1763,9 @@ function batirFlux(options = {}) {
 
 /* La jauge du theme en cours, un cran par chapitre du parcours.
  *
- * Trois etats, et c est tout l interet du dispositif. Vide, le chapitre n a
- * pas ete lu. En creux, il a ete lu mais son rappel n a pas encore ete
- * retrouve. Plein, il est consolide. Le chiffre au-dessus compte les crans
- * pleins, donc il redescend quand un rappel est rate, mais les crans en creux
- * restent : ce qui a ete lu n est jamais efface, et repondre honnetement "pas
- * du tout" ne coute rien de plus qu un cran qui se vide. */
+ * Deux etats depuis le retrait des rappels : vide, le chapitre n a pas ete lu,
+ * plein, il l a ete. Le chiffre au-dessus compte les crans pleins et ne
+ * redescend jamais. */
 function peindreJauge(module) {
   const jauge = $("crans");
   const n = niveauxCourants[module];
@@ -1920,16 +1775,15 @@ function peindreJauge(module) {
     $("niv").textContent = "";
     return;
   }
-  $("niv").textContent = n.consolides;
-  const clef = `${module}|${n.acquis}|${n.consolides}|${n.total}`;
+  $("niv").textContent = n.lus;
+  const clef = `${module}|${n.lus}|${n.total}`;
   if (jauge.dataset.clef === clef) return;
   jauge.dataset.clef = clef;
 
   jauge.innerHTML = "";
   for (let i = 1; i <= n.total; i++) {
     const cran = document.createElement("i");
-    cran.className = "cran" + (i <= n.consolides ? " solide"
-                             : i <= n.acquis ? " acquis" : "");
+    cran.className = "cran" + (i <= n.lus ? " solide" : "");
     jauge.appendChild(cran);
   }
 }
@@ -2029,11 +1883,6 @@ function noter(v, action) {
 function quitter(index) {
   const v = cartes[index];
   if (!v || !v.id) return;
-  // Une carte de rappel porte l identifiant du rappel, pas celui d une carte de
-  // contenu. Le passer a noter() ferait chercher une carte du paquet portant ce
-  // meme numero, et il en existe : on marquerait alors comme vue une carte qu on
-  // n a jamais ouverte, qui ne reviendrait plus jamais.
-  if (v._type === "rappel") return;
   // Un volet isole ne dit rien du chapitre : c est la carte de fin qui tranche.
   if (v.type === "chapitre" && v._type !== "cloture") return;
   noter(v, "vue");
@@ -2083,7 +1932,7 @@ function peindreFlanc(index) {
   peindreJauge(v.module);
   $("total").innerHTML = `<b>${M.niveauGlobal(niveauxCourants)}</b>total`;
 
-  const sansActions = v._type === "cloture" || v._type === "rappel";
+  const sansActions = v._type === "cloture";
   $("bas").style.display = sansActions ? "none" : "flex";
   $("b-aime").classList.remove("actif");
 
@@ -2210,8 +2059,7 @@ function marquer(action) {
 
 $("b-lu").addEventListener("click", () => {
   marquer("terminee");
-  const v = cartes[indexCourant()];
-  annoncer(v?.rappels ? "lue · rappel programmé demain" : "lue");
+  annoncer("lue");
   avancer();
 });
 $("b-aime").addEventListener("click", () => {
@@ -2225,17 +2073,6 @@ $("b-aime").addEventListener("click", () => {
   annoncer("aimée · plus de ce sujet");
   setTimeout(avancer, 260);
 });
-
-/* La fin de l unite en cours, rappels frais compris.
-   finUnite s arrete a l ecran de cloture, et les cartes de rappel qui le
-   suivent appartiennent encore au chapitre : les laisser derriere ferait
-   interroger sur un texte qu on vient justement de repousser. */
-function finUniteComplete(depart) {
-  let i = finUnite(depart);
-  while (i + 1 < cartes.length && cartes[i + 1]._type === "rappel"
-         && cartes[i + 1]._frais && cartes[i + 1].carte?.id === cartes[depart].id) i++;
-  return i;
-}
 
 /* "Plus tard" : passer la carte, et changer de sujet.
  *
@@ -2256,7 +2093,7 @@ function finUniteComplete(depart) {
 function reporter() {
   const i = indexCourant();
   const v = cartes[i];
-  if (!v || !v.id || v._type === "rappel") return;
+  if (!v || !v.id) return;
 
   const carte = paquet.cartes.find((c) => c.id === v.id);
   if (carte && !dejaNote(v.id)) {
@@ -2266,7 +2103,7 @@ function reporter() {
     sauver();
   }
 
-  const fin = finUniteComplete(i);
+  const fin = finUnite(i);
   let cible = -1;
   for (let j = fin + 1; j < cartes.length; j++) {
     if (cartes[j]._ouvre && cartes[j].module !== v.module) { cible = j; break; }
@@ -2303,7 +2140,7 @@ function reporter() {
     return;
   }
 
-  const finCible = finUniteComplete(cible);
+  const finCible = finUnite(cible);
   const enfants = [...flux.children];
   const ancre = enfants[i];
   for (const noeud of enfants.slice(i + 1, fin + 1)) noeud.remove();
@@ -2322,7 +2159,7 @@ function reporter() {
   const vus = new Set();
   const ordre = [];
   for (const c of cartes) {
-    if (c._type === "cloture" || c._type === "rappel" || vus.has(c.id)) continue;
+    if (c._type === "cloture" || vus.has(c.id)) continue;
     vus.add(c.id);
     const source = file.find((f) => f.id === c.id);
     if (source) ordre.push(source);
@@ -2370,32 +2207,6 @@ flux.addEventListener("click", (e) => {
   if (e.target.matches("[data-plein]")) {
     basculerPlein(section, true);
     return;
-  }
-  if (e.target.matches("[data-reveler]")) {
-    section.querySelector("[data-reponse]").classList.remove("cache");
-    // Trois niveaux : "a peu pres" est l etat le plus courant, et le ranger de
-    // force dans l une des deux autres cases faussait tout l espacement.
-    section.querySelector("[data-actions]").innerHTML =
-      `<button class="pilule note" type="button" data-su="0">Pas du tout</button>
-       <button class="pilule note" type="button" data-su="1">À peu près</button>
-       <button class="pilule note plein" type="button" data-su="2">Facile</button>`;
-    return;
-  }
-  if (e.target.matches("[data-su]")) {
-    const note = Number(e.target.dataset.su);
-    // La carte cliquee, pas celle que la position du flux laisse deviner.
-    const rang = [...flux.children].indexOf(section);
-    const v = cartes[rang >= 0 ? rang : indexCourant()];
-    M.planifierRappel(etat, v.id ?? v.rappelId ?? v.q, note);
-    // sauver() et non M.sauverEtat() : c est lui qui recalcule les niveaux, et
-    // une reponse de rappel est precisement ce qui fait bouger un cran de la
-    // jauge, dans un sens ou dans l autre.
-    sauver();
-    peindreFlanc(indexCourant());
-    const quand = etat.rappels[v.id ?? v.rappelId ?? v.q];
-    const jours = Math.max(1, Math.round((quand.prochaine - Date.now()) / 86400000));
-    annoncer(jours === 1 ? "revu demain" : `revu dans ${jours} jours`);
-    setTimeout(avancer, 320);
   }
 });
 
@@ -2532,15 +2343,17 @@ function rendreProgression() {
         { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
     : "aucun";
 
-  const ret = M.retention(etat);
   const serie = M.serie(etat);
+  const niv = M.niveaux(paquet, etat);
+  const total = Object.values(niv).reduce((s, n) => s + n.total, 0);
   const modules = M.progression(paquet, etat);
   const actifs = modules.filter((m) => m.statut === "actif");
   const moyenne = actifs.length ? Math.round(actifs.reduce((s, m) => s + m.pct, 0) / actifs.length) : 0;
 
   $("progression-corps").innerHTML = `
     <div class="anneaux">
-      ${anneau(ret === null ? "—" : ret + "%", "rappels<br>réussis 7j", "#e0a458", ret ?? 0)}
+      ${anneau(M.niveauGlobal(niv), "niveau<br>total", "#e0a458",
+                total ? Math.round(M.niveauGlobal(niv) / total * 100) : 0)}
       ${anneau(serie, "jours<br>d'affilée", "#8fb996", Math.min(100, serie * 14))}
       ${anneau(moyenne + "%", "parcours<br>actifs", "#7fa6c4", moyenne)}
     </div>
@@ -2632,13 +2445,12 @@ function rendreReglages() {
 
 function ouvrirFin() {
   const session = M.sessionDuJour(etat, etat.objectif || 12);
-  const ret = M.retention(etat);
   annoncer(`objectif atteint · ${session.vues} cartes`);
   rendreProgression();
   $("progression-corps").insertAdjacentHTML("afterbegin",
     `<div class="bloc" style="margin-bottom:22px">
       <div class="cl-titre" style="opacity:1">C'est fait pour aujourd'hui.</div>
-      <div class="cl-sous" style="opacity:1">${session.vues} cartes${ret !== null ? ` · ${ret} % de rappels réussis` : ""}</div>
+      <div class="cl-sous" style="opacity:1">${session.vues} cartes</div>
       <div class="boutons"><button class="pilule plein" type="button" id="b-bonus">Continuer en bonus</button></div>
     </div>`);
   $("p-progression").classList.add("ouvert");
