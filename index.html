@@ -481,6 +481,30 @@
   .panneau h2 { margin-bottom: 20px; }
   .fermer { position: absolute; top: calc(16px + env(safe-area-inset-top)); right: 18px; background: none; border: 1px solid var(--rule); color: var(--ink-doux); border-radius: 999px; width: 32px; height: 32px; cursor: pointer; font-size: 15px; }
 
+  /* La carte de replique : l attaque telle qu on te la sortira, puis la
+     reponse. Pas de question posee, pas de bouton a presser pour voir : on la
+     lit comme le reste du flux, et c est la repetition qui l installe. */
+  .attaque {
+    border-left: 2px solid var(--accent); padding: 2px 0 2px 14px; margin: 0 0 22px;
+    font-size: 16.5px; line-height: 1.45; color: var(--ink);
+  }
+  .attaque-qui {
+    display: block; margin-top: 10px; font-family: "JetBrains Mono", monospace;
+    font-size: 9.5px; letter-spacing: .09em; text-transform: uppercase;
+    color: var(--ink-faible);
+  }
+  .replique-rep p { margin: 0 0 13px; }
+  .replique-rep p:last-child { margin-bottom: 0; }
+
+  /* Mode debat : une objection, le temps de formuler, puis la reponse. */
+  .debat-attaque { font-size: 19px; line-height: 1.4; margin: 10px 0 24px; }
+  .debat-source { font-family: "JetBrains Mono", monospace; font-size: 10px;
+    letter-spacing: .09em; text-transform: uppercase; color: var(--ink-faible);
+    margin-bottom: 26px; }
+  .debat-rep { border-top: 1px solid var(--rule); padding-top: 20px; margin-top: 8px; }
+  .debat-rep p { margin: 0 0 13px; }
+  .debat-vide { color: var(--ink-doux); line-height: 1.6; }
+
   .anneaux { display: flex; gap: 16px; justify-content: center; margin: 4px 0 26px; flex-wrap: wrap; }
   .anneau { text-align: center; width: 84px; }
   .anneau svg { display: block; margin: 0 auto 7px; }
@@ -521,6 +545,7 @@
       <div class="pousse"></div>
       <div class="total" id="total"><b>0</b>total</div>
       <span class="outils">
+        <button type="button" id="b-debat" aria-label="Mode débat">⚔</button>
         <button type="button" id="b-progression" aria-label="Progression">◷</button>
         <button type="button" id="b-reglages" aria-label="Réglages">⚙</button>
       </span>
@@ -553,6 +578,12 @@
     <button class="fermer" type="button" data-ferme="p-progression">×</button>
     <h2>Progression</h2>
     <div id="progression-corps"></div>
+  </section>
+
+  <section class="panneau" id="p-debat">
+    <button class="fermer" type="button" data-ferme="p-debat">×</button>
+    <h2>Mode débat</h2>
+    <div id="debat-corps"></div>
   </section>
 
   <section class="panneau" id="p-reglages">
@@ -886,7 +917,13 @@ function construireFile(paquet, etat, options = {}) {
   }
 
   const file = [];
-  const estFeed = (c) => c.type !== "chapitre";
+  // Le plafond de feed vise le scroll distrayant, pas les repliques : celles-ci
+  // sont du contenu de travail au meme titre qu un chapitre, elles sont juste
+  // plus courtes et sans ordre de lecture. Les compter comme du feed les
+  // aurait fait entrer en concurrence avec l art et les sciences pour un quart
+  // des places, alors qu elles sont la raison d etre des parcours de
+  // controverse.
+  const estFeed = (c) => c.type !== "chapitre" && c.type !== "replique";
   const comptesParcours = {};
   while (file.length < taille && restantes.length) {
     const position = file.length % 10;
@@ -1135,6 +1172,16 @@ const COULEURS = {
   "feed-sciences":        ["#8bb0c4", "#0d1317"],
   "theorie-musicale":     ["#b79ac9", "#14101a"],
   "histoire-musiques":    ["#c09ab8", "#160f16"],
+  "lfi-socle":               ["#c8484f", "#17100f"],
+  "lfi-cout":                ["#d1673f", "#171109"],
+  "lfi-travail":             ["#cf5577", "#170f12"],
+  "lfi-ecologie":            ["#8f9f4a", "#12140c"],
+  "lfi-institutions":        ["#a9679f", "#141014"],
+  "lfi-europe":              ["#5f84b5", "#0f1217"],
+  "lfi-international":       ["#4f9e94", "#0e1413"],
+  "lfi-ordre":               ["#b08a4a", "#151208"],
+  "lfi-services":            ["#6d93a8", "#101315"],
+  "lfi-debat":               ["#c2743a", "#161008"],
   "feed-art":             ["#d98e8e", "#171013"],
   "feed-litterature":     ["#8fb996", "#0e1512"],
   "entrainement":         ["#93c0a0", "#0e1512"],
@@ -1474,6 +1521,16 @@ function elementCarte(v, precedente, suivante) {
       .join("");
     section.innerHTML = html;
     poserIllustration(section, v, accent, nomModule);
+    return section;
+  }
+
+  if (v.type === "replique") {
+    html += `<div class="kicker">on te dira</div>
+      <div class="attaque">${echappe(v.extrait || v.titre)}${v.attribution
+        ? `<span class="attaque-qui">${echappe(v.attribution)}</span>` : ""}</div>
+      <div class="replique-rep">${texteCarte(v.contenu, "", v.titre)
+        .map((para) => `<p>${echappe(para)}</p>`).join("")}</div>`;
+    section.innerHTML = html;
     return section;
   }
 
@@ -2374,6 +2431,65 @@ function observerClotures() {
 
 document.querySelectorAll("[data-ferme]").forEach((b) =>
   b.addEventListener("click", () => $(b.dataset.ferme).classList.remove("ouvert")));
+/* Mode debat.
+ *
+ * Volontaire et separe du flux : on vient y chercher l entrainement, il ne
+ * vient jamais nous chercher. Une objection, le temps de formuler sa reponse a
+ * voix haute, puis la reponse ecrite. Rien n est note, rien n est enregistre,
+ * et aucun ordre n est impose : le tirage est aleatoire parmi les repliques
+ * des modules actifs, pour qu on ne finisse pas par reciter une sequence. */
+let debatCourante = null;
+
+function repliquesDisponibles() {
+  const actifs = new Set(M.modulesActifs(paquet, etat).map((m) => m.id));
+  return paquet.cartes.filter((c) => c.type === "replique" && actifs.has(c.module));
+}
+
+function rendreDebat(reveler = false) {
+  const corps = $("debat-corps");
+  const liste = repliquesDisponibles();
+  if (!liste.length) {
+    corps.innerHTML = `<div class="debat-vide">Aucune réplique disponible pour le moment.
+      Les objections arrivent avec les thèmes qui en portent, et elles se lisent
+      aussi dans le flux.</div>`;
+    return;
+  }
+  if (!debatCourante || !liste.some((c) => c.id === debatCourante.id)) {
+    debatCourante = liste[Math.floor(Math.random() * liste.length)];
+  }
+  const v = debatCourante;
+  const [accent] = couleurs(v.module);
+  const nom = paquet.modules.find((m) => m.id === v.module)?.nom || v.module;
+  corps.innerHTML = `
+    <div class="titre-mod" style="color:${accent}">${echappe(nom)}</div>
+    <div class="debat-attaque">${echappe(v.extrait || v.titre)}</div>
+    ${v.attribution ? `<div class="debat-source">${echappe(v.attribution)}</div>` : ""}
+    ${reveler
+      ? `<div class="debat-rep">${texteCarte(v.contenu, "", v.titre)
+          .map((para) => `<p>${echappe(para)}</p>`).join("")}</div>
+         <div class="boutons" style="margin-top:22px">
+           <button class="pilule plein" type="button" id="b-debat-suivante">Objection suivante</button>
+         </div>`
+      : `<div class="boutons">
+           <button class="pilule plein" type="button" id="b-debat-voir">Voir une réponse</button>
+           <button class="pilule" type="button" id="b-debat-passe">Passer</button>
+         </div>
+         <div class="debat-vide" style="margin-top:22px">Formule ta réponse à voix
+           haute avant d'ouvrir. C'est le fait de la produire qui la rend
+           disponible le jour où on te la demande.</div>`}`;
+
+  $("b-debat-voir")?.addEventListener("click", () => rendreDebat(true));
+  const suivante = () => { debatCourante = null; rendreDebat(false); };
+  $("b-debat-passe")?.addEventListener("click", suivante);
+  $("b-debat-suivante")?.addEventListener("click", suivante);
+}
+
+$("b-debat").addEventListener("click", () => {
+  debatCourante = null;
+  rendreDebat(false);
+  $("p-debat").classList.add("ouvert");
+});
+
 $("b-progression").addEventListener("click", () => { rendreProgression(); $("p-progression").classList.add("ouvert"); });
 $("progression-corps").addEventListener("click", (e) => {
   const titre = e.target.dataset?.oter;

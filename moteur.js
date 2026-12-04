@@ -320,7 +320,13 @@ export function construireFile(paquet, etat, options = {}) {
   }
 
   const file = [];
-  const estFeed = (c) => c.type !== "chapitre";
+  // Le plafond de feed vise le scroll distrayant, pas les repliques : celles-ci
+  // sont du contenu de travail au meme titre qu un chapitre, elles sont juste
+  // plus courtes et sans ordre de lecture. Les compter comme du feed les
+  // aurait fait entrer en concurrence avec l art et les sciences pour un quart
+  // des places, alors qu elles sont la raison d etre des parcours de
+  // controverse.
+  const estFeed = (c) => c.type !== "chapitre" && c.type !== "replique";
   const comptesParcours = {};
   while (file.length < taille && restantes.length) {
     const position = file.length % 10;
